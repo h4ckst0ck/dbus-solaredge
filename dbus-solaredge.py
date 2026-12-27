@@ -39,6 +39,10 @@ from vedbus import VeDbusService
 VERSION     = "0.2"
 SERVER_PORT = 502
 # setup the SolarEdge inverter based on this guide: https://www.victronenergy.com/live/venus-os:gx_solaredge
+# Leave empty for three-phase inverters. See README for single-phase wiring.
+PV_PHASE = os.environ.get('SOLAREDGE_PV_PHASE', '').strip().upper()
+if PV_PHASE not in ('', 'L1', 'L2', 'L3'):
+    raise ValueError('SOLAREDGE_PV_PHASE must be empty, L1, L2 or L3')
 UNIT = 126 # From SolarEdge Setapp in Communication -> RS481 -> Protocol -> SunSpec (Non-SE Logger) -> Device ID
 # ----------------------------------------------------------------
 CONNECTION  = "ModbusTCP " + SERVER_HOST + ":" + str(SERVER_PORT) + ", UNIT " + str(UNIT)
@@ -117,6 +121,26 @@ def dbusconnection():
     return SessionBus() if 'DBUS_SESSION_BUS_ADDRESS' in os.environ else SystemBus()
  
 
+def _publish_pv_ac(pv, registers, phase):
+    # A single-phase inverter reports its measurements on channel A,
+    # regardless of which physical phase it is wired to.
+    current_sf = _get_scale_factor(registers[4])
+    voltage_sf = _get_scale_factor(registers[11])
+    power = _get_signed_short(registers[12]) * _get_scale_factor(registers[13])
+    energy_wh = float((registers[22] << 16) + registers[23]) * _get_scale_factor(registers[24])
+    pv['/Ac/Power'] = power
+    pv['/Ac/Energy/Forward'] = energy_wh / 1000
+
+    phases = (phase,) if phase else ('L1', 'L2', 'L3')
+    for channel, line in enumerate(phases):
+        prefix = '/Ac/' + line + '/'
+        pv[prefix + 'Current'] = round(registers[1 + channel] * current_sf, 2)
+        pv[prefix + 'Voltage'] = round(registers[8 + channel] * voltage_sf, 2)
+        pv[prefix + 'Power'] = round(power / len(phases), 2)
+        pv[prefix + 'Energy/Forward'] = energy_wh / len(phases) / 1000
+    return power
+
+
 def _update():
     global maxPower
     try:
@@ -156,26 +180,7 @@ def _update():
             log.error('regs.isError: '+str(regs))
             sys.exit()                                                                             
         else:
-           sf = _get_scale_factor(regs.registers[4])
-           dbusservice['pvinverter.pv0']['/Ac/L1/Current'] = round(regs.registers[1] * sf, 2)
-           dbusservice['pvinverter.pv0']['/Ac/L2/Current'] = round(regs.registers[2] * sf, 2)
-           dbusservice['pvinverter.pv0']['/Ac/L3/Current'] = round(regs.registers[3] * sf, 2)
-           sf = _get_scale_factor(regs.registers[11])
-           dbusservice['pvinverter.pv0']['/Ac/L1/Voltage'] = round(regs.registers[8] * sf, 2)
-           dbusservice['pvinverter.pv0']['/Ac/L2/Voltage'] = round(regs.registers[9] * sf, 2)
-           dbusservice['pvinverter.pv0']['/Ac/L3/Voltage'] = round(regs.registers[10] * sf, 2)
-           sf = _get_scale_factor(regs.registers[13])
-           acpower = _get_signed_short(regs.registers[12]) * sf
-           dbusservice['pvinverter.pv0']['/Ac/Power'] = acpower
-           dbusservice['pvinverter.pv0']['/Ac/L1/Power'] = round(_get_signed_short(regs.registers[12]) * sf / 3, 2)
-           dbusservice['pvinverter.pv0']['/Ac/L2/Power'] = round(_get_signed_short(regs.registers[12]) * sf / 3, 2)
-           dbusservice['pvinverter.pv0']['/Ac/L3/Power'] = round(_get_signed_short(regs.registers[12]) * sf / 3, 2)
-           sf = _get_scale_factor(regs.registers[24])
-           dbusservice['pvinverter.pv0']['/Ac/Energy/Forward'] = float((regs.registers[22] << 16) + regs.registers[23]) * sf / 1000
-           dbusservice['pvinverter.pv0']['/Ac/L1/Energy/Forward'] = float((regs.registers[22] << 16) + regs.registers[23]) * sf / 3 / 1000
-           dbusservice['pvinverter.pv0']['/Ac/L2/Energy/Forward'] = float((regs.registers[22] << 16) + regs.registers[23]) * sf / 3 / 1000
-           dbusservice['pvinverter.pv0']['/Ac/L3/Energy/Forward'] = float((regs.registers[22] << 16) + regs.registers[23]) * sf / 3 / 1000
-           
+           acpower = _publish_pv_ac(dbusservice['pvinverter.pv0'], regs.registers, PV_PHASE)
            dbusservice['pvinverter.pv0']['/StatusCode'] = _get_victron_pv_state(regs.registers[36])
            dbusservice['pvinverter.pv0']['/ErrorCode'] = regs.registers[37]
 

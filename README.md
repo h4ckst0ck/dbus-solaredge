@@ -33,6 +33,22 @@ You need to modify the settings in the dbus-solaredge.py as needed:
 
 `UNIT = 2 # From SolarEdge Setapp in Communication -> RS481 -> Protocol -> SunSpec (Non-SE Logger) -> Device ID`
 
+#### Single-phase PV inverter (optional)
+
+By default the driver divides inverter power and energy equally across L1, L2 and L3.
+For a single-phase inverter, set `SOLAREDGE_PV_PHASE` to the physical phase
+(`L1`, `L2` or `L3`). For example, add this line before the Python command in
+`service/run` for an inverter connected to L3:
+
+```sh
+export SOLAREDGE_PV_PHASE=L3
+```
+
+Restart the service after changing this setting. The selected phase receives
+channel A current and voltage and the full inverter power and energy. The other
+two PV phases remain unset. Grid meter readings are independent of this setting.
+Remove the line and restart to restore three-phase reporting.
+
 ### Installation
 
 1. You need root access to your GX Device (https://www.victronenergy.com/live/ccgx:root_access)
