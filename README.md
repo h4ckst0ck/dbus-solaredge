@@ -33,6 +33,23 @@ You need to modify the settings in the dbus-solaredge.py as needed:
 
 `UNIT = 2 # From SolarEdge Setapp in Communication -> RS481 -> Protocol -> SunSpec (Non-SE Logger) -> Device ID`
 
+#### Venus OS 3.87 and monitoring only
+
+The service uses Python 3 and the synchronous pymodbus 2.x API. With newer
+velib_python, D-Bus registration follows the first successful measurement.
+Older libraries without register() keep their original startup behavior.
+
+For monitoring only, add this line before the exec command in `service/run`:
+
+```sh
+export SOLAREDGE_READ_ONLY=1
+```
+
+This skips the inverter control registers and omits the three writable
+power-control paths. Leave it unset for existing power-limit functionality.
+Do not enable monitoring-only mode if you depend on this driver to enforce
+export limits. ESS can still act on published grid measurements.
+
 #### Single-phase PV inverter (optional)
 
 By default the driver divides inverter power and energy equally across L1, L2 and L3.
@@ -48,6 +65,16 @@ Restart the service after changing this setting. The selected phase receives
 channel A current and voltage and the full inverter power and energy. The other
 two PV phases remain unset. Grid meter readings are independent of this setting.
 Remove the line and restart to restore three-phase reporting.
+
+### Testing on Venus OS
+
+From the repository directory, run the following in a fresh test session.
+The test substitutes the Modbus client and uses a private D-Bus session.
+
+```sh
+dbus-run-session -- python3 test_venus.py
+SOLAREDGE_READ_ONLY=1 SOLAREDGE_PV_PHASE=L3 dbus-run-session -- python3 test_venus.py
+```
 
 ### Installation
 
@@ -100,7 +127,7 @@ and see if there are any error messages.
 
 When you think that the script crashes, start it directly from the command line:
 
-`python /data/dbus-solaredge/dbus-solaredge.py`
+`python3 /data/dbus-solaredge/dbus-solaredge.py`
 
 and see if it throws any error messages.
 
